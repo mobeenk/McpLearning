@@ -279,6 +279,74 @@ after enabling pgvector, then run `dotnet run --project .\LLMChat.Api -- --index
 with a reviewed manifest and its source files. Re-index after changing the embedding model.
 `GET /health` checks API liveness only; it does not verify the provider or database.
 
+## Outpatient hospital database
+
+Apply `LLMChat.Api\Database\002_hospital_outpatient.sql` to your chosen PostgreSQL
+database. It creates the independent `hospital` schema without requiring pgvector:
+
+```powershell
+psql -h localhost -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -f .\LLMChat.Api\Database\002_hospital_outpatient.sql
+psql -h localhost -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -f .\LLMChat.Api\Database\002_hospital_outpatient_test.sql
+```
+
+The client prompts for the password; do not put credentials in scripts. The test
+script uses synthetic data and rolls back its inserts (identity sequences may
+advance). The creation script can be rerun, but does not migrate existing tables
+with different definitions.
+
+- `patients`: medical record number, name, birth date, sex, and contact details.
+- `doctors`: license number, specialty, contact details, and active status.
+- `encounters`: patient, attending doctor, visit status, timestamps, and notes.
+- `encounter_complaints`: multiple complaints, one optional chief complaint,
+  onset, duration description, and optional severity score (0-10).
+- `encounter_diagnoses`: diagnosing doctor, description, optional paired code
+  system/code, provisional/confirmed/ruled-out status, and one optional primary
+  diagnosis that has not been ruled out. Code values are not terminology-validated.
+- `prescriptions` and `prescription_items`: prescribing doctor and multiple
+  medications with strength, dose, route, frequency, duration, quantity, and instructions.
+- `encounter_vital_signs`: repeated timestamped observations; temperature in
+  Celsius, blood pressure in mmHg, heart rate in bpm, breaths per minute,
+  oxygen saturation percentage, weight in kg, height in cm, and pain score (0-10).
+  At least one measurement is required; blood pressure requires both components.
+
+Foreign keys prevent orphaned records and deletion of referenced clinical data.
+Checks validate data shape, not clinical appropriateness or prescribing safety.
+This is a learning schema, not a production EHR: authentication, authorization,
+audit history, privacy controls, terminology validation, and clinical workflows
+are not implemented. Neither doctor nor LLM endpoint reads these tables yet.
+Use synthetic data only until those controls are implemented.
+
+After creating the tables, load synthetic development data with:
+
+```powershell
+psql -h localhost -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -f .\LLMChat.Api\Database\003_hospital_outpatient_seed.sql
+```
+
+This inserts 1,000 fictional adult patients, 50 doctors, and 5,000 encounters
+(3,500 completed, 500 in progress, 500 scheduled, and 500 cancelled). Each
+completed/in-progress encounter follows one of 16 common adult outpatient
+scenarios, such as hypertension, type 2 diabetes, cystitis, pneumonia, or cellulitis.
+Its chief and secondary complaints, two vital-sign readings, Family Medicine or
+Internal Medicine doctor, ICD-10-CM primary diagnosis, ruled-out differential,
+and one prescription match that scenario and the patient's age/sex eligibility.
+Prescriptions use real common medications with standard adult outpatient doses;
+pneumonia and allergic rhinitis include two items. The seed creates 8,000 complaints,
+diagnoses, and vital-sign readings, plus 4,000 prescriptions. The prescription item
+count varies with scenario selection (4,498 during validation on 2026-11-28).
+
+The seed does not model allergies, pregnancy, kidney or liver function, drug
+interactions, comorbidities, or detailed clinical decision rules. Use it only to
+test data access and workflows, not prescribing or medical decision-making. Names
+are fictional, contacts use `example.invalid`, and phone numbers are omitted.
+
+The seed commits all inserts atomically and verifies counts, specialty and
+patient eligibility, and expected diagnosis codes before committing. It uses
+generated IDs safely even when other records exist and never deletes or
+updates existing data. A repeat run aborts with an explicit error if any `HOSP-DEMO-`
+patient/doctor/encounter identifiers exist. Use a fresh development database for a
+new seed; do not run against production. Validation of the script during development
+is rolled back, so running the command above is necessary to persist the demo data.
+
 ## Verify
 
 ```powershell
