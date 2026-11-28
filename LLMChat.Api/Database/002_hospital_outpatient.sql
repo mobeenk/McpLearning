@@ -133,4 +133,25 @@ CREATE INDEX IF NOT EXISTS ix_prescriptions_doctor ON hospital.prescriptions(doc
 CREATE INDEX IF NOT EXISTS ix_prescription_items_prescription ON hospital.prescription_items(prescription_id);
 CREATE INDEX IF NOT EXISTS ix_vitals_encounter ON hospital.encounter_vital_signs(encounter_id, measured_at DESC);
 
+
+
+
+CREATE TABLE hospital.encounter_knowledge (
+    encounter_id bigint PRIMARY KEY
+        REFERENCES hospital.encounters(id),
+
+    retrieval_text text NOT NULL,
+    case_data jsonb NOT NULL,
+
+    embedding vector(1024) NOT NULL,
+    embedding_model text NOT NULL,
+    content_hash text NOT NULL,
+
+    indexed_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX ix_encounter_knowledge_embedding
+ON hospital.encounter_knowledge
+USING hnsw (embedding vector_cosine_ops);
+
 COMMIT;

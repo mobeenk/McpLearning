@@ -281,8 +281,8 @@ with a reviewed manifest and its source files. Re-index after changing the embed
 
 ## Outpatient hospital database
 
-Apply `LLMChat.Api\Database\002_hospital_outpatient.sql` to your chosen PostgreSQL
-database. It creates the independent `hospital` schema without requiring pgvector:
+Enable the PostgreSQL `vector` extension in your chosen database, then apply
+`LLMChat.Api\Database\002_hospital_outpatient.sql` to create the `hospital` schema:
 
 ```powershell
 psql -h localhost -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -f .\LLMChat.Api\Database\002_hospital_outpatient.sql
@@ -291,8 +291,9 @@ psql -h localhost -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -f .\LLMCha
 
 The client prompts for the password; do not put credentials in scripts. The test
 script uses synthetic data and rolls back its inserts (identity sequences may
-advance). The creation script can be rerun, but does not migrate existing tables
-with different definitions.
+advance). The clinical tables use `IF NOT EXISTS`, but the vector table and index
+in the creation script do not; do not rerun it after they exist. Neither script
+migrates existing tables with different definitions.
 
 - `patients`: medical record number, name, birth date, sex, and contact details.
 - `doctors`: license number, specialty, contact details, and active status.
@@ -346,6 +347,117 @@ updates existing data. A repeat run aborts with an explicit error if any `HOSP-D
 patient/doctor/encounter identifiers exist. Use a fresh development database for a
 new seed; do not run against production. Validation of the script during development
 is rolled back, so running the command above is necessary to persist the demo data.
+
+### Encounter knowledge source
+
+After creating the hospital tables and enabling pgvector, run
+`LLMChat.Api\Database\004_hospital_encounter_knowledge.sql`. It creates the
+vector table and index if absent, and creates or replaces the source view. It can
+be run if you already created the vector table manually; it does not migrate an
+existing table or index with an incompatible definition. To inspect the view:
+
+```sql
+SELECT count(*) FROM hospital.encounter_knowledge_source;
+SELECT encounter_id, retrieval_text, case_data
+FROM hospital.encounter_knowledge_source ORDER BY encounter_id LIMIT 3;
+```
+
+The view has one row per completed encounter (3,500 for the demo seed); it does
+not generate or insert embeddings. Age, sex, complaints and measurements are used
+for retrieval; diagnoses (with status) and issued prescriptions are stored in the
+case data. Patient names and contact fields are excluded, but free-text complaints
+and instructions may still contain identifiers or sensitive data. This is not a
+de-identification process. Restrict access and review content before using real
+records or sending data to an embedding or language model. These cases are examples,
+not validated clinical guidance; do not use them to make or automate medical decisions.
+
+To index the synthetic completed encounters, start Ollama with `mxbai-embed-large`
+installed and run from the repository root:
+
+```powershell
+dotnet run --project .\LLMChat.Api --launch-profile "home (Ollama)" -- --index-hospital
+```
+
+In Visual Studio, open **View > Terminal**, make sure the current directory is
+the repository root, and run the same command. It builds and runs `LLMChat.Api`
+with the `home (Ollama)` profile. The `--` separates `dotnet run` options from
+application arguments; `--index-hospital` runs the indexer instead of starting
+the web server. PostgreSQL and Ollama must both be running.
+
+To debug with breakpoints, add a separate `Project` launch profile in
+`LLMChat.Api\Properties\launchSettings.json` with `commandLineArgs` set to
+`--index-hospital` and `ASPNETCORE_ENVIRONMENT` set to `home`. Select that
+profile in Visual Studio, set a breakpoint in `HospitalEncounterIndexer.cs`,
+and press **F5**. The indexing operation writes to the configured database;
+use synthetic development data only.
+
+This sends each changed encounter's retrieval text to the configured embedding
+provider and stores its vector and case data in `hospital.encounter_knowledge`.
+It skips rows whose content and embedding model have not changed. The run is a
+single transaction; failure or Ctrl+C rolls back its changes. It may take time
+for 3,500 encounters. Concurrent index runs are rejected. Rows for encounters no
+longer completed are not deleted; a future retrieval implementation must exclude
+stale or changed rows. Source data can change during or after indexing, so rerun
+after changes and don't treat the stored copy as automatically synchronized.
+Indexing alone does not make the LLM use these rows.
+
+```sql
+SELECT count(*) FROM hospital.encounter_knowledge;
+```
+
+To smoke-test similarity search, run `LLMChat.Api\Database\005_test_hospital_similarity.sql`
+in pgAdmin. It uses the first current indexed encounter as a query and displays up
+to five other current encounters indexed with the same model, their presentations,
+diagnoses, and cosine similarity. An empty result means there is no eligible query
+or matching record; confirm indexing has completed and the source has not changed.
+This tests search using an existing vector, not a new patient prompt or LLM answer.
+Similarity is not diagnostic confidence, and these synthetic cases are not clinical
+recommendations. Results may contain sensitive information if real data is used.
+
+### Search synthetic encounters from the API
+
+The route is disabled by default. For local development only, add the following
+property to the existing top-level JSON object in the ignored
+`LLMChat.Api\appsettings.json` (keep the other settings and separate properties
+with commas), then restart using `home (Ollama)`:
+
+```json
+"HospitalSearch": { "Enabled": true }
+```
+
+`POST /hospital/encounters/search` accepts a JSON `presentation` string. It sends
+that text to the configured embedding provider and returns up to five current
+same-model encounters with similarity scores. There is no relevance threshold: a
+returned case may be irrelevant. A 503 indicates no current indexed rows for the
+configured model or an unavailable database; rerun the hospital indexer if necessary.
+The endpoint does not call the LLM.
+
+This endpoint has no authentication and returns stored case details, including
+prescriptions. Enable it only on a trusted local development host containing synthetic
+records. It is not suitable for real patient data or medical decisions. Do not send
+identifiers or sensitive information to the embedding provider. Source changes can
+make matches stale; the search excludes rows whose stored content differs from the
+current completed encounter view, but is not a clinical safety or privacy check.
+
+### Summarize retrieved fictional encounters
+
+For a local synthetic-data demonstration, add `"HospitalDemo": { "Enabled": true }`
+to the ignored `LLMChat.Api\appsettings.json` and restart the API with the
+`home (Ollama)` profile. This is independently disabled by default; enabling it
+does not require enabling `HospitalSearch`. POST a JSON `presentation` to
+`/hospital/demo/summarize` (see `ConsoleApp2.Api.http`). The embedding provider
+receives that input; the local Ollama chat model receives the presentations and
+recorded diagnoses of up to five current `HOSP-DEMO-E-` encounters. Prescriptions
+are not passed to the chat model. The response includes a warning, model-generated
+summary, and retrieved encounter IDs and similarity scores. Scores are not confidence,
+returned cases may be irrelevant, and model-generated claims and citations are not
+validated. Prefix filtering is not proof of de-identification or data provenance.
+
+The endpoint has no authentication. Enable only on a trusted local development host
+with synthetic records, and never enter real patient information. This is not a doctor,
+diagnosis or prescribing service. Prompt instructions are not a reliable medical
+safety control; do not use its output for clinical decisions. Changes to source records
+require reindexing. LLM and embedding providers must be configured and available.
 
 ## Verify
 

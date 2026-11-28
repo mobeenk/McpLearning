@@ -11,13 +11,20 @@ bool indexKnowledge = args.Length == 1 && args[0] == "--index-knowledge";
 bool searchKnowledge = args.Length == 2 && args[0] == "--search-knowledge";
 bool indexDocuments = args.FirstOrDefault() == "--index-documents";
 bool validateDocuments = args.FirstOrDefault() == "--validate-documents";
+bool indexHospital = args.FirstOrDefault() == "--index-hospital";
 if ((indexDocuments || validateDocuments) && args.Length != 2)
 {
     Console.Error.WriteLine($"Usage: {args[0]} <reviewed-manifest.csv>");
     Environment.ExitCode = 2;
     return;
 }
-var builder = WebApplication.CreateBuilder(indexKnowledge || searchKnowledge || indexDocuments || validateDocuments ? [] : args);
+if (indexHospital && args.Length != 1)
+{
+    Console.Error.WriteLine("Usage: --index-hospital");
+    Environment.ExitCode = 2;
+    return;
+}
+var builder = WebApplication.CreateBuilder(indexKnowledge || searchKnowledge || indexDocuments || validateDocuments || indexHospital ? [] : args);
 if (validateDocuments)
 {
     string root = Path.Combine(builder.Environment.ContentRootPath, "Knowledge", "Nphies");
@@ -99,6 +106,8 @@ builder.Services.AddSingleton<ICyclusKnowledge>(services => services.GetRequired
 builder.Services.AddSingleton<KnowledgeVectorRepository>();
 builder.Services.AddSingleton<KnowledgeDocumentRepository>();
 builder.Services.AddSingleton<KnowledgeDocumentIndexer>();
+builder.Services.AddSingleton<HospitalEncounterIndexer>();
+builder.Services.AddSingleton<HospitalEncounterSearch>();
 builder.Services.AddSingleton(services => new KnowledgeVectorStore(services.GetRequiredService<EmbeddingService>(),
     services.GetRequiredService<KnowledgeVectorRepository>(), services.GetRequiredService<ILogger<KnowledgeVectorStore>>())
 {
@@ -108,7 +117,7 @@ builder.Services.AddSingleton<ChatKnowledgeSearch>();
 builder.Services.AddScoped<IChatOrchestrator, ChatOrchestrator>();
 
 var app = builder.Build();
-if (indexKnowledge || searchKnowledge || indexDocuments)
+if (indexKnowledge || searchKnowledge || indexDocuments || indexHospital)
 {
     await using (app)
     {
@@ -117,7 +126,9 @@ if (indexKnowledge || searchKnowledge || indexDocuments)
         Console.CancelKeyPress += cancel;
         try
         {
-            if (indexDocuments)
+            if (indexHospital)
+                await app.Services.GetRequiredService<HospitalEncounterIndexer>().IndexAsync(cancellation.Token);
+            else if (indexDocuments)
                 await app.Services.GetRequiredService<KnowledgeDocumentIndexer>().IndexAsync(
                     app.Services.GetRequiredService<CyclusKnowledge>(), args[1], cancellation.Token);
             else if (indexKnowledge)
@@ -147,6 +158,8 @@ app.MapEmbeddings();
 app.MapKnowledgeSearch();
 app.MapDoctor();
 app.MapLocalLlm();
+if (builder.Configuration.GetValue<bool>("HospitalSearch:Enabled")) app.MapHospitalSearch();
+if (builder.Configuration.GetValue<bool>("HospitalDemo:Enabled")) app.MapHospitalDemo();
 app.Run();
 
 static bool UsesOllama(string? provider, string setting)
