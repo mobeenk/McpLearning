@@ -3,18 +3,32 @@ using System.Text.Json;
 internal sealed record OllamaSettings(Uri Endpoint, string Model, int TimeoutSeconds, double Temperature, int NumPredict,
     string Provider, string? ApiKey)
 {
-    public static OllamaSettings Load(string path) => Parse(File.ReadAllText(path));
+    public static OllamaSettings Load(string path, string? profile = null) => Parse(File.ReadAllText(path), profile);
 
-    internal static OllamaSettings Parse(string json)
+    // The profile is a section name. OpenAI uses the OpenAI protocol; every other section is Ollama-style.
+    internal static OllamaSettings Parse(string json, string? profile = null)
     {
-        var configuration = JsonSerializer.Deserialize<Configuration>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var configuration = JsonSerializer.Deserialize<Configuration>(json, options)
             ?? throw new InvalidOperationException("appsettings.json must contain a configuration object.");
-        var provider = configuration.Provider ?? "Ollama";
+        var provider = string.IsNullOrWhiteSpace(profile) ? configuration.Provider ?? "Ollama" : profile;
         var isOpenAi = provider.Equals("OpenAI", StringComparison.OrdinalIgnoreCase);
-        if (!isOpenAi && !provider.Equals("Ollama", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Provider must be Ollama or OpenAI.");
-        var selected = (isOpenAi ? configuration.OpenAI : configuration.Ollama)
-            ?? throw new InvalidOperationException($"appsettings.json must contain a {provider} section.");
+
+        ProviderConfiguration? selected = null;
+        using (var document = JsonDocument.Parse(json))
+        {
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (property.Value.ValueKind == JsonValueKind.Object
+                    && property.Name.Equals(provider, StringComparison.OrdinalIgnoreCase))
+                {
+                    selected = property.Value.Deserialize<ProviderConfiguration>(options);
+                    break;
+                }
+            }
+        }
+        if (selected is null)
+            throw new InvalidOperationException($"appsettings.json must contain a {provider} section.");
 
         if (string.IsNullOrWhiteSpace(selected.Endpoint)
             || !Uri.TryCreate(selected.Endpoint, UriKind.Absolute, out var endpoint)
@@ -43,7 +57,7 @@ internal sealed record OllamaSettings(Uri Endpoint, string Model, int TimeoutSec
             selected.Temperature.Value, tokens.Value, isOpenAi ? "OpenAI" : "Ollama", selected.ApiKey);
     }
 
-    private sealed record Configuration(string? Provider, ProviderConfiguration? Ollama, ProviderConfiguration? OpenAI);
+    private sealed record Configuration(string? Provider);
     private sealed record ProviderConfiguration(string? Endpoint, string? Model, int? TimeoutSeconds,
         double? Temperature, int? NumPredict, int? MaxTokens, string? ApiKey);
 }

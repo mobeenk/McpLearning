@@ -1,0 +1,19 @@
+{
+  "profiles": {
+    "OllamaChat (settings default)": {
+      "commandName": "Project"
+    },
+    "OllamaChat (Ollama section)": {
+      "commandName": "Project",
+      "commandLineArgs": "--provider Ollama"
+    },
+    "OllamaChat (gptoss20b section)": {
+      "commandName": "Project",
+      "commandLineArgs": "--provider gptoss20b"
+    },
+    "OllamaChat (self-test)": {
+      "commandName": "Project",
+      "commandLineArgs": "--self-test"
+    }
+  }
+}

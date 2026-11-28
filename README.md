@@ -60,9 +60,16 @@ the model can answer from a tool result already present in the conversation.
 
 To customize settings, copy `OllamaChat\appsettings.example.json` to
 `OllamaChat\appsettings.json` and edit the copy. Without the copy, the example
-provides the default local Ollama configuration. Set `provider` to `Ollama` or
-`OpenAI`; only the selected section is used. Ollama uses `endpoint`, `model`,
+provides the default local Ollama configuration. Set `provider` to `OpenAI` or to
+the name of any Ollama-style section (`Ollama`, or your own such as `gptoss20b`);
+only the selected section is used. Ollama-style sections use `endpoint`, `model`,
 `timeoutSeconds`, `temperature`, and `numPredict` (maximum generated tokens).
+To switch models without editing the file, run with `--provider SECTION`:
+
+```powershell
+dotnet run --project .\OllamaChat -- --provider Ollama
+dotnet run --project .\OllamaChat -- --provider gptoss20b
+```
 
 For an OpenAI-compatible service, set `provider` to `OpenAI` and fill in the
 `OpenAI` section. Its `endpoint` is the full HTTPS chat-completions URL;

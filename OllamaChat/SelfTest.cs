@@ -17,6 +17,26 @@ internal static class SelfTest
             "Ollama settings are parsed and the endpoint path is preserved.");
         Require(Options.Parse([]).Model is null && Options.Parse(["--model", "override"]).Model == "override",
             "The model option is an optional settings override.");
+        const string profiles = """
+            { "provider": "Ollama",
+              "Ollama": { "endpoint": "http://localhost:11434", "model": "small", "timeoutSeconds": 30, "temperature": 0, "numPredict": 512 },
+              "big": { "endpoint": "http://localhost:11434", "model": "large", "timeoutSeconds": 600, "temperature": 0, "numPredict": 4096 } }
+            """;
+        var small = OllamaSettings.Parse(profiles);
+        var big = OllamaSettings.Parse(profiles, "BIG");
+        Require(small.Model == "small" && big.Model == "large" && big.Provider == "Ollama"
+            && big.TimeoutSeconds == 600 && big.NumPredict == 4096
+            && Options.Parse(["--provider", "big"]).Provider == "big",
+            "A named Ollama-style profile can be selected from settings or with --provider.");
+        try
+        {
+            OllamaSettings.Parse(profiles, "missing");
+            throw new InvalidOperationException("Self-test failed: a missing profile was accepted.");
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("missing section"))
+        {
+            Console.WriteLine("PASS: A missing profile section is rejected.");
+        }
         RequireInvalidSettings("{}");
         RequireInvalidSettings("""
             { "Ollama": { "endpoint": "ftp://localhost", "model": "test",
@@ -63,7 +83,7 @@ internal static class SelfTest
             """);
 
         Require(tools.Select(tool => tool.Name).Order().SequenceEqual(
-            new[] { "add_numbers", "get_store_hours", "list_database_tables", "query_database", "search_web" }), "MCP discovers all expected tools.");
+            new[] { "add_numbers", "find_northwind_products", "get_store_hours", "list_database_tables", "query_database", "search_web" }), "MCP discovers all expected tools.");
         var schema = tools.Single(tool => tool.Name == "add_numbers").JsonSchema;
         Require(schema.GetProperty("properties").TryGetProperty("a", out _)
             && schema.GetProperty("properties").TryGetProperty("b", out _),

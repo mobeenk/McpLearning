@@ -39,7 +39,7 @@ try
         return;
     }
 
-    var settings = OllamaSettings.Load(Path.Combine(AppContext.BaseDirectory, "appsettings.json"));
+    var settings = OllamaSettings.Load(Path.Combine(AppContext.BaseDirectory, "appsettings.json"), options.Provider);
     var model = options.Model ?? settings.Model;
     using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = settings.Provider == "Ollama" })
     {
@@ -96,10 +96,11 @@ catch (Exception ex) when (ex is HttpRequestException or IOException
     Environment.ExitCode = 1;
 }
 
-internal sealed record Options(string? Model, string? Prompt, bool SelfTest)
+internal sealed record Options(string? Model, string? Prompt, bool SelfTest, string? Provider = null)
 {
     public static Options Parse(string[] args)
     {
+        string? provider = null;
         string? model = null;
         string? prompt = null;
         var selfTest = false;
@@ -107,6 +108,9 @@ internal sealed record Options(string? Model, string? Prompt, bool SelfTest)
         {
             switch (args[i])
             {
+                case "--provider" when i + 1 < args.Length:
+                    provider = args[++i];
+                    break;
                 case "--model" when i + 1 < args.Length:
                     model = args[++i];
                     break;
@@ -117,13 +121,15 @@ internal sealed record Options(string? Model, string? Prompt, bool SelfTest)
                     selfTest = true;
                     break;
                 default:
-                    throw new ArgumentException($"Unknown or incomplete option: {args[i]}. Use --model NAME, --prompt TEXT, or --self-test.");
+                    throw new ArgumentException($"Unknown or incomplete option: {args[i]}. Use --provider SECTION, --model NAME, --prompt TEXT, or --self-test.");
             }
         }
         if ((model is not null && string.IsNullOrWhiteSpace(model)) || (prompt is not null && string.IsNullOrWhiteSpace(prompt)))
             throw new ArgumentException("Model and prompt must not be empty.");
+        if (provider is not null && string.IsNullOrWhiteSpace(provider))
+            throw new ArgumentException("Provider must not be empty.");
         if (selfTest && prompt is not null)
             throw new ArgumentException("--self-test cannot be combined with --prompt.");
-        return new Options(model, prompt, selfTest);
+        return new Options(model, prompt, selfTest, provider);
     }
 }
