@@ -23,12 +23,12 @@ public static class HealthEndpoints
     }
 
     private static async Task<Results<Ok<HealthResponse>, ProblemHttpResult>> CheckLlmAsync(
-        IChatModel model, HttpResponse response, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+        IChatModel model, ModelRequestTimeouts timeouts, HttpResponse response, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
         response.Headers.CacheControl = "no-store";
         var logger = loggerFactory.CreateLogger("LlmHealth");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        timeout.CancelAfter(TimeSpan.FromSeconds(timeouts.HealthSeconds));
         try
         {
             var completion = await model.CompleteAsync(null,
@@ -43,7 +43,7 @@ public static class HealthEndpoints
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeout.IsCancellationRequested)
         {
-            logger.LogWarning("LLM health probe exceeded the 30-second deadline.");
+            logger.LogWarning("LLM health probe exceeded the {TimeoutSeconds}-second deadline.", timeouts.HealthSeconds);
             return TypedResults.Problem(statusCode: 504, title: "The LLM health probe timed out.");
         }
         catch (ChatFailureException exception)

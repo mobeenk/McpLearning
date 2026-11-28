@@ -218,6 +218,67 @@ The client locates the server's build output relative to its own build output,
 using the same Debug/Release configuration. Keep the solution's folder layout;
 this is a learning project, not a standalone published application.
 
+## LLMChat.Api configuration
+
+`LLMChat.Api` is a separate web API and does not use OllamaChat's settings.
+Copy `LLMChat.Api\appsettings.example.json` to `LLMChat.Api\appsettings.json`
+and supply the environment-specific values. In Visual Studio, select
+`home (Ollama)` for local chat or `work (gpt-oss-120b)` for the Cloud Solutions
+chat model. These profiles load `appsettings.home.json` or `appsettings.work.json`
+over `appsettings.json`, respectively. Work uses Ollama for embeddings, so it
+still needs local Ollama and `mxbai-embed-large`. The cloud API key must be
+provided in the ignored base settings file or an environment variable; do not
+put credentials in the tracked environment settings files. The `Development`
+settings do not apply to either profile. The other launch profiles use
+`Development` instead. Environment variables and command-line options can
+override the settings files.
+
+- `ChatProvider` and `EmbeddingProvider`: independently select `OpenAI` (the default) or `Ollama`.
+- `ApiKey` and `Endpoint`: the OpenAI-compatible provider's key and base URL, required when either provider is `OpenAI`.
+- `OllamaEndpoint`: Ollama's OpenAI-compatible base URL, normally `http://localhost:11434/v1/` (include the trailing slash).
+- `ModelName` and `EmbeddingModelName`: model names available on their respective providers. Knowledge indexing and search require **1024-dimensional** embeddings.
+- `LocalChatModelName`: Ollama model for `POST /llm/local`; when omitted, it uses `ModelName` only if `ChatProvider` is `Ollama`.
+- `ConnectionStrings:Postgres`: an Npgsql connection string for your PostgreSQL database, for example `Host=localhost;Port=5432;Database=your_database;Username=your_user;Password=your_password`. The database must have the pgvector extension installed and enabled.
+- `ModelTimeouts:ChatSeconds` and `ModelTimeouts:HealthSeconds`: request deadlines, defaulting to 75 and 30 seconds; slower local models may need longer. The 75-second embedding and knowledge-search deadlines remain separate.
+- `SystemPrompt` and `KnowledgeSearch:MinimumSimilarity`: optional defaults; similarity must be between -1 and 1.
+- `KnowledgeSearch:UseDocumentIndex`: selects the document index when true, or the Cyclus article index when false. The checked-in `appsettings.Development.json` overrides this to true in Development, including the Visual Studio launch profiles.
+
+For local chat and embeddings, use `ChatProvider` and `EmbeddingProvider` set to
+`Ollama`, `ModelName` set to `qwen2.5:7b`, and `EmbeddingModelName` set to
+`mxbai-embed-large`. Install those models with `ollama pull qwen2.5:7b` and
+`ollama pull mxbai-embed-large`, and run Ollama. `nomic-embed-text` produces
+768 dimensions and is incompatible with the current 1024-dimensional knowledge
+index. You can change `ModelName` to another installed chat model, such as
+`gpt-oss:20b`; larger models may be slow and require longer timeouts. Local
+Ollama does not require the cloud `ApiKey`, but PostgreSQL and an index are
+still needed for knowledge-based chat. For example, set `ModelTimeouts` to
+`{ "ChatSeconds": 600, "HealthSeconds": 600 }` for a slow local model.
+
+`POST /llm/local` accepts JSON such as `{"message":"Explain what an API is."}`
+and returns `{"response":"..."}` from Ollama. It is a single-turn general prompt,
+independent of `/chat`, with no knowledge search, database access, or tools. It
+uses `ModelTimeouts:ChatSeconds`. If `ChatProvider` is not `Ollama`, configure
+`LocalChatModelName` to an installed Ollama model; without one, the endpoint
+returns 503. Requests are sent to `OllamaEndpoint`, which must be trusted. The
+endpoint has no authentication or medical safeguards; restrict access and do not
+submit sensitive information or use it for medical decisions.
+
+The example leaves the API key, embedding model, and connection string null
+because their correct values depend on your provider and database. Do not commit
+credentials: `appsettings.json` is Git-ignored. Environment variables such as
+`ApiKey`, `EmbeddingModelName`, and `ConnectionStrings__Postgres` can override
+the file; configure them in the process environment or your deployment's secret
+store. Restart the app after changing settings. Provider requests send data to
+the configured endpoint.
+
+Knowledge search requires an index created with the configured embedding model.
+For the article index, set `KnowledgeSearch:UseDocumentIndex` to false in the
+active environment and run `dotnet run --project .\LLMChat.Api -- --index-knowledge`.
+For the document index, apply `LLMChat.Api\Database\001_knowledge_documents.sql`
+after enabling pgvector, then run `dotnet run --project .\LLMChat.Api -- --index-documents <reviewed-manifest.csv>`
+with a reviewed manifest and its source files. Re-index after changing the embedding model.
+`GET /health` checks API liveness only; it does not verify the provider or database.
+
 ## Verify
 
 ```powershell

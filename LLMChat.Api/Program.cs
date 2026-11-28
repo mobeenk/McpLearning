@@ -39,20 +39,44 @@ if (validateDocuments)
 }
 bool useDocuments = builder.Configuration.GetValue<bool>("KnowledgeSearch:UseDocumentIndex");
 
-string apiKey = builder.Configuration["ApiKey"]
-    ?? throw new InvalidOperationException("ApiKey is missing in appsettings.json.");
+bool chatUsesOllama = UsesOllama(builder.Configuration["ChatProvider"], "ChatProvider");
+bool embeddingsUseOllama = UsesOllama(builder.Configuration["EmbeddingProvider"], "EmbeddingProvider");
+string? apiKey = builder.Configuration["ApiKey"];
+if ((!chatUsesOllama || !embeddingsUseOllama) && string.IsNullOrWhiteSpace(apiKey))
+    throw new InvalidOperationException("ApiKey is required when using an OpenAI-compatible provider.");
 string endpoint = builder.Configuration["Endpoint"] ?? "https://llm.cloudsolutions.com.sa/";
+Uri GetOllamaEndpoint()
+{
+    string configuredEndpoint = builder.Configuration["OllamaEndpoint"] ?? "http://localhost:11434/v1/";
+    if (!Uri.TryCreate(configuredEndpoint, UriKind.Absolute, out var uri)
+        || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+        || !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query)
+        || !string.IsNullOrEmpty(uri.Fragment) || !uri.AbsolutePath.EndsWith('/'))
+        throw new InvalidOperationException("OllamaEndpoint must be an absolute HTTP or HTTPS URL ending in /, without credentials, a query, or a fragment.");
+    return uri;
+}
+Uri? ollamaEndpoint = chatUsesOllama || embeddingsUseOllama ? GetOllamaEndpoint() : null;
 
-builder.Services.AddSingleton(new OpenAIClient(
-    new ApiKeyCredential(apiKey),
-    new OpenAIClientOptions { Endpoint = new Uri(endpoint) }));
+var modelTimeouts = ModelRequestTimeouts.FromConfiguration(builder.Configuration);
+builder.Services.AddSingleton(modelTimeouts);
+
+OpenAIClient CreateClient(bool useOllama, bool embeddings)
+{
+    var clientOptions = new OpenAIClientOptions
+    {
+        Endpoint = useOllama ? ollamaEndpoint ?? GetOllamaEndpoint() : embeddings ? new Uri(new Uri(endpoint), "/v1/") : new Uri(endpoint)
+    };
+    if (useOllama)
+        clientOptions.NetworkTimeout = TimeSpan.FromSeconds(Math.Max(75, Math.Max(modelTimeouts.ChatSeconds, modelTimeouts.HealthSeconds)));
+    return new OpenAIClient(new ApiKeyCredential(useOllama ? "ollama" : apiKey!), clientOptions);
+}
+
+builder.Services.AddSingleton(CreateClient(chatUsesOllama, embeddings: false));
 builder.Services.AddSingleton(services =>
 {
     string model = services.GetRequiredService<IConfiguration>()["EmbeddingModelName"]
         ?? throw new InvalidOperationException("EmbeddingModelName is missing.");
-    var client = new OpenAIClient(new ApiKeyCredential(apiKey),
-        new OpenAIClientOptions { Endpoint = new Uri(new Uri(endpoint), "/v1/") });
-    return client.GetEmbeddingClient(model);
+    return CreateClient(embeddingsUseOllama, embeddings: true).GetEmbeddingClient(model);
 });
 builder.Services.AddSingleton<EmbeddingService>();
 builder.Services.AddSingleton<NpgsqlDataSource>(services =>
@@ -64,6 +88,9 @@ builder.Services.AddSingleton<NpgsqlDataSource>(services =>
     return dataSourceBuilder.Build();
 });
 builder.Services.AddSingleton<IChatModel, OpenAiChatModel>();
+builder.Services.AddKeyedSingleton<IChatModel>("local-ollama", (services, _) =>
+    new OpenAiChatModel(CreateClient(useOllama: true, embeddings: false),
+        services.GetRequiredService<IConfiguration>(), services.GetRequiredService<ILogger<OpenAiChatModel>>()));
 builder.Services.AddScoped<IEmailDraftTool, EmailDraftTool>();
 builder.Services.AddScoped<IChatIntentRouter, ChatIntentRouter>();
 builder.Services.AddScoped<IClaimStatusTool, ClaimStatusTool>();
@@ -118,4 +145,13 @@ app.MapHealth();
 app.MapChat();
 app.MapEmbeddings();
 app.MapKnowledgeSearch();
+app.MapDoctor();
+app.MapLocalLlm();
 app.Run();
+
+static bool UsesOllama(string? provider, string setting)
+{
+    if (provider is null || provider.Equals("OpenAI", StringComparison.OrdinalIgnoreCase)) return false;
+    if (provider.Equals("Ollama", StringComparison.OrdinalIgnoreCase)) return true;
+    throw new InvalidOperationException($"{setting} must be OpenAI or Ollama.");
+}

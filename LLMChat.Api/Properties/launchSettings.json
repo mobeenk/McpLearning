@@ -8,6 +8,22 @@
       "dotnetRunMessages": true,
       "applicationUrl": "http://localhost:5088"
     },
+    "home (Ollama)": {
+      "commandName": "Project",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "home"
+      },
+      "dotnetRunMessages": true,
+      "applicationUrl": "http://localhost:5088"
+    },
+    "work (gpt-oss-120b)": {
+      "commandName": "Project",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "work"
+      },
+      "dotnetRunMessages": true,
+      "applicationUrl": "http://localhost:5088"
+    },
     "https": {
       "commandName": "Project",
       "environmentVariables": {

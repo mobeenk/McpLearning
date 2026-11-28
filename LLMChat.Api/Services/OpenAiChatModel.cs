@@ -29,5 +29,10 @@ public sealed class OpenAiChatModel(OpenAIClient client, IConfiguration configur
                 timer.ElapsedMilliseconds, exception.Status);
             throw new ChatFailureException(502, "The AI provider rejected or failed the model request.");
         }
+        catch (HttpRequestException)
+        {
+            logger.LogWarning("AI provider could not be reached after {ElapsedMs} ms.", timer.ElapsedMilliseconds);
+            throw new ChatFailureException(502, "The AI provider could not be reached.");
+        }
     }
 }

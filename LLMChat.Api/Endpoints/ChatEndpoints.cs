@@ -16,18 +16,18 @@ public static class ChatEndpoints
     }
 
     private static async Task<Results<Ok<ChatResponse>, BadRequest<ChatErrorResponse>, ProblemHttpResult>> HandleAsync(
-        ChatRequest request, IChatOrchestrator orchestrator, ILoggerFactory loggerFactory,
+        ChatRequest request, IChatOrchestrator orchestrator, ModelRequestTimeouts timeouts, ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(75));
+        timeout.CancelAfter(TimeSpan.FromSeconds(timeouts.ChatSeconds));
         try
         {
             return TypedResults.Ok(await orchestrator.ChatAsync(request, timeout.Token));
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeout.IsCancellationRequested)
         {
-            loggerFactory.CreateLogger("Chat").LogWarning("Chat request exceeded the 75-second model deadline.");
+            loggerFactory.CreateLogger("Chat").LogWarning("Chat request exceeded the {TimeoutSeconds}-second model deadline.", timeouts.ChatSeconds);
             return TypedResults.Problem(statusCode: 504, title: "The AI request timed out.");
         }
         catch (ChatFailureException exception)

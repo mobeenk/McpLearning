@@ -1,10 +1,26 @@
 @ConsoleApp2.Api_HostAddress = http://localhost:5088
 
+### General local Ollama prompt: no knowledge search or PostgreSQL call.
+POST {{ConsoleApp2.Api_HostAddress}}/llm/local
+Content-Type: application/json
+
+{
+  "message": "Explain what an API is in one sentence."
+}
+
+### Future doctor consultation endpoint: 501 until implementation is added.
+POST {{ConsoleApp2.Api_HostAddress}}/doctor/consult
+Content-Type: application/json
+
+{
+  "message": "I have a headache and fever."
+}
+
 ### API liveness only: 200 {"status":"Healthy"}; no database or LLM calls.
 GET {{ConsoleApp2.Api_HostAddress}}/health
 
 ### Chat-model probe: no PostgreSQL or embeddings. Calls the configured LLM (may incur cost).
-### 200 with nonempty model text; 503 unavailable/empty; 504 after a 30-second deadline.
+### 200 with nonempty model text; 503 unavailable/empty; 504 after ModelTimeouts:HealthSeconds (default 30 seconds).
 ### Use sparingly on a trusted network; this is not database or knowledge-index readiness.
 GET {{ConsoleApp2.Api_HostAddress}}/health/llm
 
