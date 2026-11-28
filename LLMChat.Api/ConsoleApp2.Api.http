@@ -1,11 +1,23 @@
 @ConsoleApp2.Api_HostAddress = http://localhost:5088
 
-### Summarize fictional cases with the local LLM (requires HospitalDemo:Enabled=true).
+### Conversational synthetic-case demo (requires HospitalDemo:Enabled=true; not for clinical use).
 POST {{ConsoleApp2.Api_HostAddress}}/hospital/demo/summarize
 Content-Type: application/json
 
 {
   "presentation": "Adult with sore throat, painful swallowing and fever."
+}
+
+### Continue the demo: provide previous turns; the server does not remember them.
+POST {{ConsoleApp2.Api_HostAddress}}/hospital/demo/summarize
+Content-Type: application/json
+
+{
+  "presentation": "It started two days ago and I don't have a cough.",
+  "history": [
+    { "role": "user", "content": "I have a sore throat and fever." },
+    { "role": "assistant", "content": "How long have you had symptoms, and do you have a cough?" }
+  ]
 }
 
 ### Search synthetic encounter examples (requires HospitalSearch:Enabled=true).

@@ -439,18 +439,25 @@ identifiers or sensitive information to the embedding provider. Source changes c
 make matches stale; the search excludes rows whose stored content differs from the
 current completed encounter view, but is not a clinical safety or privacy check.
 
-### Summarize retrieved fictional encounters
+### Conversational fictional encounter demo
 
 For a local synthetic-data demonstration, add `"HospitalDemo": { "Enabled": true }`
 to the ignored `LLMChat.Api\appsettings.json` and restart the API with the
 `home (Ollama)` profile. This is independently disabled by default; enabling it
 does not require enabling `HospitalSearch`. POST a JSON `presentation` to
 `/hospital/demo/summarize` (see `ConsoleApp2.Api.http`). The embedding provider
-receives that input; the local Ollama chat model receives the presentations and
-recorded diagnoses of up to five current `HOSP-DEMO-E-` encounters. Prescriptions
-are not passed to the chat model. The response includes a warning, model-generated
-summary, and retrieved encounter IDs and similarity scores. Scores are not confidence,
-returned cases may be irrelevant, and model-generated claims and citations are not
+receives that input; the local Ollama chat model receives the input and presentations
+and recorded diagnoses of up to five current `HOSP-DEMO-E-` encounters. It is
+prompted to respond conversationally, ask follow-up questions, discuss tests a
+clinician might consider, and distinguish examples from the presentation. To
+continue, send the latest user message as `presentation` and include previous
+turns in `history` as objects with `role` (`user` or `assistant`) and `content`.
+The server does not store history or send anything to a clinician. It accepts at
+most 20 history turns and 24,000 characters in total. Retrieval uses the current
+and previous user messages, not assistant responses. Prescriptions are not passed
+to the chat model. The response retains the `summary`
+field, warning, and retrieved encounter IDs and similarity scores. Scores are not
+confidence, returned cases may be irrelevant, and model-generated claims are not
 validated. Prefix filtering is not proof of de-identification or data provenance.
 
 The endpoint has no authentication. Enable only on a trusted local development host
