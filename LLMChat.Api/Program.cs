@@ -115,6 +115,10 @@ builder.Services.AddSingleton(services => new KnowledgeVectorStore(services.GetR
 });
 builder.Services.AddSingleton<ChatKnowledgeSearch>();
 builder.Services.AddScoped<IChatOrchestrator, ChatOrchestrator>();
+builder.Services.AddSingleton<ClaimPredictionBaseline>();
+builder.Services.AddSingleton<ClaimPredictionExperiment>();
+builder.Services.AddDataProtection();
+builder.Services.AddSingleton<ClaimDatasetService>();
 
 var app = builder.Build();
 if (indexKnowledge || searchKnowledge || indexDocuments || indexHospital)
@@ -158,6 +162,7 @@ app.MapEmbeddings();
 app.MapKnowledgeSearch();
 app.MapDoctor();
 app.MapLocalLlm();
+app.MapClaimPrediction();
 if (builder.Configuration.GetValue<bool>("HospitalSearch:Enabled")) app.MapHospitalSearch();
 if (builder.Configuration.GetValue<bool>("HospitalDemo:Enabled")) app.MapHospitalDemo();
 app.Run();

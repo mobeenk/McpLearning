@@ -225,8 +225,8 @@ Copy `LLMChat.Api\appsettings.example.json` to `LLMChat.Api\appsettings.json`
 and supply the environment-specific values. In Visual Studio, select
 `home (Ollama)` for local chat or `work (gpt-oss-120b)` for the Cloud Solutions
 chat model. These profiles load `appsettings.home.json` or `appsettings.work.json`
-over `appsettings.json`, respectively. Work uses Ollama for embeddings, so it
-still needs local Ollama and `mxbai-embed-large`. The cloud API key must be
+over `appsettings.json`, respectively. Work uses the hosted OpenAI-compatible
+provider and `bge-m3` for embeddings. The cloud API key must be
 provided in the ignored base settings file or an environment variable; do not
 put credentials in the tracked environment settings files. The `Development`
 settings do not apply to either profile. The other launch profiles use
@@ -278,6 +278,111 @@ For the document index, apply `LLMChat.Api\Database\001_knowledge_documents.sql`
 after enabling pgvector, then run `dotnet run --project .\LLMChat.Api -- --index-documents <reviewed-manifest.csv>`
 with a reviewed manifest and its source files. Re-index after changing the embedding model.
 `GET /health` checks API liveness only; it does not verify the provider or database.
+
+## Experimental claim prediction
+
+This experiment uses the SQL query in `LLMChat.Api\ClaimPrediction\claim-baseline.sql`:
+organization 1, facility 1, encounter type 1, default invoice date October 29, 2026,
+with current final status 9 (fully approved) or 71 (fully rejected). Each training
+query may select at most seven inclusive invoice dates. It reads
+`ConnectionStrings:ZyklusCoreConnection`; use a read-only SQL Server account and
+store credentials in a secret store or environment variable, not tracked settings.
+The query uses `NOLOCK`, which can return inconsistent or uncommitted data.
+Each `ClaimServices` item includes a `RejectionReasons` array resolving its
+`ReasonCode` against `Rcm_ParameterType` with `ParameterGroup = 2`. Matching is
+by exact code; unmapped or missing codes yield an empty array while the original
+`ReasonCode` is retained. Reasons are outcome metadata only: the current learner
+ignores them, and `/predict` does not return or predict rejection reasons.
+
+The training data is the **final claim state**, not a submission-time snapshot.
+Scores are uncalibrated and must not be used for clinical, coverage, or billing
+decisions. Random cross-validation is not a test of future performance. An
+independent later-submission evaluation and submission-time snapshots are needed
+before considering operational use. The API does not provide an LLM reviewer.
+
+Enable the new experimental endpoints only for local testing, for example:
+
+```powershell
+$env:ASPNETCORE_ENVIRONMENT = 'work'
+$env:ClaimPrediction__ExperimentalEnabled = 'true'
+dotnet run --project .\LLMChat.Api --no-launch-profile --urls http://localhost:5088
+```
+
+The experimental endpoints accept loopback requests only, but have no user
+authentication; do not expose them through a reverse proxy or shared host.
+The existing `/claim-prediction/baseline` endpoint is not covered by this opt-in
+or loopback check and also has no authentication; restrict access to the API.
+
+### Protected extraction batches and temporal evaluation
+
+Use `POST /claim-prediction/experiment/batches` with, for example,
+`{"invoiceDateFrom":"2026-10-25","invoiceDateTo":"2026-10-29"}`. Each call
+runs one query covering at most seven inclusive days. Save the returned `batchId`;
+repeat with non-overlapping date ranges. Do not query the live database without
+considering its load. The query remains the same final-state query and uses
+`NOLOCK`. Batch files are immutable and contain claim IDs, timestamps, labels and
+structured features (not names, notes, or preauthorization numbers). They are
+sensitive, not anonymous. ASP.NET Core Data Protection encrypts and authenticates
+them under `%LOCALAPPDATA%\McpLearning\ClaimPrediction\Datasets` by default;
+`ClaimPrediction:DatasetDirectory` overrides the location. Restrict filesystem
+access to the batches **and the Data Protection key ring**. Key storage and
+at-rest protection depend on the host: configure persistent, access-controlled,
+protected key storage and backups for the deployment. Losing or changing keys,
+application identity or account may make batches unreadable.
+
+Use `POST /claim-prediction/experiment/evaluate-batches` with JSON such as
+`{"trainingBatchIds":["<earlier-batch-guid>"],"holdoutBatchIds":["<later-batch-guid>"],"cutoff":"2026-11-13T00:00:00"}`.
+Use database-local time without an offset. Each batch must have a unique ID,
+non-overlapping invoice dates and the same query fingerprint. The evaluation
+requires both outcomes and at least 30 eligible claims in each group. Training
+claims must be submitted and have responses before the cutoff; holdout claims
+must be submitted on or after it. Other rows are counted as excluded. This runs
+both ML.NET models on the same holdout and returns aggregate metrics, but does
+not save a model or change `/predict`. Repeatedly examining the same holdout or
+tuning based on it means it is no longer an untouched final test. An invoice-date
+batch alone does not guarantee submission-time order, and the assumed response
+and final-state limitations remain. No automatic multi-batch extraction occurs.
+
+In Postman, send `POST http://localhost:5088/claim-prediction/experiment/train`
+with JSON `{"allowRandomValidation":true,"invoiceDateFrom":"2026-10-25","invoiceDateTo":"2026-10-29"}`.
+Dates may be omitted together to use October 29. This evaluates five deterministic
+claim-ID folds and then trains the saved model on all valid rows. Four rows in
+the checked sample had response timestamps before submission and were excluded.
+The endpoint compares ML.NET SDCA logistic regression and FastTree on identical
+splits; `"algorithm":"logistic"` (default) or `"algorithm":"fastTree"` selects
+which model to save. Both use hashed categorical/code features (hash collisions
+are possible) and ML.NET normalization. Results include precision, recall, AUC,
+Brier score, score-bin calibration evidence, a majority-class baseline, and payer
+breakdowns only for groups with at least 30 evaluation claims. The bins and
+payer groups may still be too small for reliable conclusions. For an exploratory time holdout instead,
+provide `{"cutoff":"2026-11-12T00:00:00","invoiceDateFrom":"2026-10-25","invoiceDateTo":"2026-10-29"}`
+using the database's local time; training responses must precede the cutoff. The extract may be too small
+to produce a valid holdout, in which case training fails explicitly. Even this
+holdout assumes `ResponseReceivedOn` reflects the final label, which is not yet
+verified, and cannot fix the final-state leakage risk.
+
+Then send `POST http://localhost:5088/claim-prediction/experiment/predict` with
+JSON using the same category IDs and exact diagnosis and service codes as the
+SQL data. For example (synthetic values):
+
+```json
+{
+  "payerId": 121, "policyId": 60842, "clinicId": 4599, "doctorId": 77473,
+  "specialtyId": null, "claimType": 1, "gender": 2, "visitType": 1,
+  "age": 30, "gross": 150, "net": 150, "hasPreAuthorization": false,
+  "diagnosisCodes": ["R50.9"], "serviceCodes": ["010020083"]
+}
+```
+
+The response contains the model version, a rejection score, input warnings for
+missing or unseen features, and a limitation warning; the score is **not a
+calibrated probability**. ML.NET saves the normalization/trainer pipeline as a
+versioned `.zip`, with feature-vocabulary and evaluation metadata in a `.json` file,
+under `%LOCALAPPDATA%\McpLearning\ClaimPrediction` by default;
+`ClaimPrediction:ModelDirectory` can override it. These files can reveal features
+and training patterns; restrict access. `latest.txt` points to the selected model.
+The earlier handwritten-model format is incompatible: retrain to create an ML.NET
+model. No patient names or clinical text are used as model inputs.
 
 ## Outpatient hospital database
 
