@@ -1,0 +1,15 @@
+{
+  "claim_id": "NEW-001",
+  "payer": "Medgulf",
+  "patient_age": 45,
+  "provider_specialty": "Internal Medicine",
+  "submission_date": "2026-01-15",
+  "previous_rejections": 0,
+  "missing_document": 0,
+  "authorization_required": 0,
+  "total_claim_amount": 99800.00,
+  "diagnosis_count": 1,
+  "primary_diagnosis_code": "R10.9",
+  "service_line_count": 2,
+  "procedure_codes": "99213|80053"
+}
